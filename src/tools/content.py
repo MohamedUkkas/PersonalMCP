@@ -402,3 +402,56 @@ def register(mcp, db) -> None:
             "status": post.get("status"),
             "linkedin_post_urn": post.get("linkedin_post_urn"),
         }
+
+    @mcp.tool(
+        name="list_content_drafts",
+        description="List saved content drafts from the local database. Optionally "
+        "filter by content type and status.",
+    )
+    def list_content_drafts(
+        content_type: str | None = None,
+        status: str | None = None,
+        limit: int = 50,
+    ) -> dict[str, Any]:
+        drafts = db.list_content_drafts()
+        if content_type:
+            drafts = [d for d in drafts if d.get("content_type") == content_type]
+        if status:
+            drafts = [d for d in drafts if d.get("status") == status]
+        drafts = drafts[:limit]
+        return {
+            "success": True,
+            "error": None,
+            "count": len(drafts),
+            "drafts": drafts,
+        }
+
+    @mcp.tool(
+        name="save_content_draft",
+        description="Save a content draft (post, article, carousel, etc.) to the "
+        "local database. Returns the draft id for use in publishing flows.",
+    )
+    def save_content_draft(
+        title: str,
+        content_type: str,
+        content: str,
+        status: str = "draft",
+    ) -> dict[str, Any]:
+        draft_id = db.save_content_draft(
+            {
+                "title": title,
+                "content_type": content_type,
+                "content": content,
+                "status": status,
+            }
+        )
+        return {
+            "success": True,
+            "error": None,
+            "draft_id": draft_id,
+            "title": title,
+            "content_type": content_type,
+            "status": status,
+            "message": "Draft saved. Use publish_draft to publish after approval.",
+        }
+

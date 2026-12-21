@@ -217,6 +217,20 @@ class Database:
                 created_at TEXT NOT NULL
             );
 
+            CREATE TABLE IF NOT EXISTS post_edits (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                draft_id INTEGER,
+                linkedin_post_urn TEXT NOT NULL,
+                content TEXT NOT NULL,
+                content_hash TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'awaiting_approval',
+                approval_id TEXT,
+                verified INTEGER DEFAULT 0,
+                verification_details TEXT,
+                edited_at TEXT,
+                created_at TEXT NOT NULL
+            );
+
             CREATE TABLE IF NOT EXISTS analytics_snapshots (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 metric_type TEXT NOT NULL,
@@ -1142,6 +1156,37 @@ class Database:
     def list_published_posts(self, limit: int = 50) -> list[dict[str, Any]]:
         cur = self.connection.cursor()
         cur.execute("SELECT * FROM published_posts ORDER BY id DESC LIMIT ?", (limit,))
+        return [dict(row) for row in cur.fetchall()]
+
+    def save_post_edit(self, data: dict[str, Any]) -> int:
+        now = datetime.now(timezone.utc).isoformat()
+        cur = self.connection.cursor()
+        cur.execute(
+            """
+            INSERT INTO post_edits
+                (draft_id, linkedin_post_urn, content, content_hash, status,
+                 approval_id, verified, verification_details, edited_at, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                data.get("draft_id"),
+                data.get("linkedin_post_urn"),
+                data["content"],
+                data["content_hash"],
+                data.get("status", "awaiting_approval"),
+                data.get("approval_id"),
+                1 if data.get("verified") else 0,
+                data.get("verification_details"),
+                data.get("edited_at"),
+                now,
+            ),
+        )
+        self.connection.commit()
+        return cur.lastrowid
+
+    def list_post_edits(self, limit: int = 50) -> list[dict[str, Any]]:
+        cur = self.connection.cursor()
+        cur.execute("SELECT * FROM post_edits ORDER BY id DESC LIMIT ?", (limit,))
         return [dict(row) for row in cur.fetchall()]
 
     def save_analytics_snapshot(self, data: dict[str, Any]) -> int:

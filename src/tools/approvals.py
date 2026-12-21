@@ -12,6 +12,8 @@ Tools:
   - execute_approved_action
   - request_post_publish_approval
   - publish_draft
+  - request_edit_post_approval
+  - edit_post
 """
 
 from __future__ import annotations
@@ -210,6 +212,49 @@ def register(mcp, db=None, approvals=None, posts_api=None) -> None:
         approval_id: str | None = None,
     ) -> dict[str, Any]:
         return pub.publish_draft(draft_id=draft_id, approval_id=approval_id)
+
+    @mcp.tool(
+        name="request_edit_post_approval",
+        description="Request Level 3 content-bound approval to edit an already "
+        "published LinkedIn post. Pass the post URN and new content. Returns an "
+        "action_id to use with approve_action then edit_post.",
+    )
+    def request_edit_post_approval(
+        post_urn: str,
+        new_content: str,
+        draft_id: int | None = None,
+        visibility: str = "PUBLIC",
+    ) -> dict[str, Any]:
+        return pub.request_edit_post_approval(
+            post_urn=post_urn,
+            new_content=new_content,
+            draft_id=draft_id,
+            visibility=visibility,
+        )
+
+    @mcp.tool(
+        name="edit_post",
+        description="Edit a LinkedIn post after content-bound approval. If no "
+        "approval_id is given, first requests approval (returns awaiting_approval). "
+        "If approval_id is given, verifies the content-bound approval and updates "
+        "the post via LinkedIn UGC API (requires w_member_social). Never "
+        "auto-edits.",
+    )
+    def edit_post(
+        post_urn: str,
+        new_content: str,
+        approval_id: str | None = None,
+        draft_id: int | None = None,
+        visibility: str = "PUBLIC",
+    ) -> dict[str, Any]:
+        if not approval_id:
+            return pub.request_edit_post_approval(
+                post_urn=post_urn,
+                new_content=new_content,
+                draft_id=draft_id,
+                visibility=visibility,
+            )
+        return pub.edit_post_approved(action_id=approval_id)
 
     # Expose approval levels and policy constants for clients.
     @mcp.tool(
