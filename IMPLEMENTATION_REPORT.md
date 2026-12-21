@@ -2,7 +2,7 @@
 
 ## Summary
 
-Upgraded the existing LinkedIn MCP Server (46 tools) into a complete autonomous LinkedIn AI Operating System: **96 MCP tools**, SQLite persistence, OAuth 2.0, Level 1-4 content-bound human approval, autonomous scheduler, AI orchestration engine, discovery engine, monitoring, and security. All 74 tests pass (52 original + 22 new). Server verified starting on Windows 11 over STDIO.
+Upgraded the existing LinkedIn MCP Server (46 tools) into a complete autonomous LinkedIn AI Operating System: **102 MCP tools**, SQLite persistence, OAuth 2.0, Level 1-4 content-bound human approval, autonomous scheduler, AI orchestration engine, discovery engine, monitoring, and security. All 74 tests pass (52 original + 22 new). Server verified starting on Windows 11 over STDIO.
 
 ## 1. Completed Features
 
@@ -12,14 +12,14 @@ Upgraded the existing LinkedIn MCP Server (46 tools) into a complete autonomous 
 | Job Discovery | Live public boards: Remotive, Arbeitnow, Greenhouse, Lever; relevance scoring (0-100); dedupe; deadline tracking | Done (pre-existing, preserved) |
 | Profile Management | Get/analyze profile, generate headline/about/improvements/keywords, profile snapshots (history), missing-skills guidance | Done (pre-existing, preserved) |
 | Application Management | `prepare_application` — job analysis + resume match + missing skills + cover letter + tailored resume + checklist; never submits without approval | Done |
-| Content Management | `save_content_calendar` (deduplicated, persisted), `verify_post_publication`, all post/carousel/article/technical/project/career/hashtag generators | Done |
+| Content Management | `save_content_calendar` (deduplicated, persisted), `verify_post_publication`, `list_content_drafts`, `save_content_draft`, `publish_draft`, `request_post_publish_approval`, `request_edit_post_approval`, `edit_post` — full draft → approve → publish/edit lifecycle with content-bound approval | Done |
 | Networking CRM | Contacts, touchpoints, 4-touch relationship plans, follow-up scheduler, daily queue, de-duplicate by name+company | Done (pre-existing, preserved) |
 | Messaging | Copy-ready drafts for connection, outreach, follow-up, replies; manual-send workflow (LinkedIn DM not exposed by public API) | Done (pre-existing, preserved) |
 | Company Intelligence | `research_public_company` (robots.txt-respecting), `generate_company_specific_application_strategy`, recruiter outreach prep | Done (pre-existing, preserved) |
 | Business Development | `leads` table + `add_lead`/`list_leads`; qualification scoring; outreach proposals require approval | Done (pre-existing, preserved) |
 | Analytics | `generate_weekly_report`, `generate_monthly_report`, `generate_career_report`, `health_report`, `capability_matrix`, `list_notifications`, `backup_database` | Done |
 | AI Orchestration | `plan_and_execute` — natural-language goal → multi-step plan → execute Level 1-2 autonomously → gate Level 3-4 behind approval; `list_workflows`/`get_workflow` | Done |
-| Human Approval | `list_pending_approvals`, `get_approval`, `approve_action`, `reject_action`, `edit_approval_content`, `execute_approved_action`, `approval_policy` — SHA-256 content-bound, edit invalidates approval, re-approval required | Done |
+| Human Approval | `list_pending_approvals`, `get_approval`, `approve_action`, `reject_action`, `edit_approval_content`, `execute_approved_action`, `request_post_publish_approval`, `publish_draft`, `request_edit_post_approval`, `edit_post`, `approval_policy` — SHA-256 content-bound, edit invalidates approval, re-approval required | Done |
 | Scheduler | `schedule_routine`, `list_routines`, `run_due_routines`, `enable_routine`, `disable_routine`, `allowed_routines` — refuses restricted LinkedIn actions | Done |
 | OAuth | `oauth_authorize_url`, `oauth_exchange_code`, `oauth_token_status` — encrypted token storage, tokens never exposed to LLM | Done |
 | Security | OAuth 2.0, Fernet-encrypted token at rest, least-privilege scopes, input validation, audit trails, rate-limit handling, robots.txt respect, no scraping/CAPTCHA bypass/cookie extraction | Done (pre-existing, preserved) |
