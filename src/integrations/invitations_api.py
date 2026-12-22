@@ -23,5 +23,5 @@ class InvitationsAPI:
             "status": "not_available_via_public_api",
             "message": "LinkedIn invitations are not exposed by the public REST API.",
             "profile_urn": profile_urn,
-            "message": message,
+            "draft_message": message,
         }

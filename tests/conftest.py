@@ -37,6 +37,19 @@ def db(tmp_path):
     database.close()
 
 
+TEST_PIN = "test-pin-1"
+
+
+@pytest.fixture
+def authority(tmp_path):
+    """Approval signing key protected by TEST_PIN."""
+    from automation.approval_auth import ApprovalAuthority
+
+    auth = ApprovalAuthority(tmp_path / "approval_key.json")
+    auth.set_pin(TEST_PIN)
+    return auth
+
+
 @pytest.fixture
 def env(monkeypatch):
     """Ensure a clean, deterministic environment for the duration of the test."""

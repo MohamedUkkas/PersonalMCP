@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date
 from typing import Any, Optional
 
 from pydantic import BaseModel, Field
@@ -46,7 +46,7 @@ class JobSearchFilters(BaseModel):
 class JobMatchResult(BaseModel):
     """Result of matching a resume with a job description."""
 
-    match_score: int = Field(..., ge=0, le=100)
+    match_score: Optional[int] = Field(default=None, ge=0, le=100)
     matched_skills: list[str] = Field(default_factory=list)
     missing_skills: list[str] = Field(default_factory=list)
     summary: str = Field(default_factory=str)

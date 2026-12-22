@@ -27,7 +27,9 @@ dependencies = [
     "python-dotenv>=1.0.0",
     "ollama>=0.1.0",
     "openai>=1.0.0",
-    "apscheduler>=3.10.0",
+    "apscheduler>=3.10.0,<4",
+    "tzdata; platform_system == 'Windows'",
+    "playwright>=1.45.0",
     "cryptography>=41.0.0",
     "rich>=13.0.0",
 ]
@@ -36,8 +38,13 @@ dependencies = [
 test = [
     "pytest>=8.0.0",
     "pytest-asyncio>=0.23.0",
+    "aiosmtpd>=1.4.0",
 ]
 
 [tool.setuptools.packages.find]
 where = ["src"]
 include = ["*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_default_fixture_loop_scope = "function"

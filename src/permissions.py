@@ -71,6 +71,33 @@ TOOL_SCOPES: dict[str, Optional[str]] = {
     "list_published_posts": None,
     "publish_post": "w_member_social",
     "schedule_post": "w_member_social",
+    "edit_post": "w_member_social",
+    "comment_post": "w_member_social",
+    "like_post": "w_member_social",
+    # Email outreach
+    "send_outreach_email": None,
+    "list_outreach_emails": None,
+    "cancel_outreach_email": None,
+    "list_email_replies": None,
+    "outreach_results": None,
+    "find_company_contact": None,
+    "list_upload_files": None,
+    # LinkedIn activity (from notification emails) and imports
+    "list_linkedin_activity": None,
+    "contact_activity": None,
+    "import_linkedin_archive": None,
+    "list_inbox": None,
+    "get_conversation": None,
+    "queue_outreach": None,
+    "list_outreach_queue": None,
+    # Browser (visible window, final buttons left to the user)
+    "browser_open": None,
+    "browser_read": None,
+    "browser_click": None,
+    "browser_fill": None,
+    "browser_upload": None,
+    "browser_screenshot": None,
+    "browser_close": None,
     # Misc
     "server_info": None,
 }
@@ -85,6 +112,11 @@ ACTION_APPROVAL_LEVELS: dict[str, int] = {
     "update_crm": LEVEL_INTERNAL,
     "schedule_internal_task": LEVEL_INTERNAL,
     "publish_post": LEVEL_EXTERNAL,
+    "schedule_post": LEVEL_EXTERNAL,
+    "edit_post": LEVEL_EXTERNAL,
+    "comment_post": LEVEL_EXTERNAL,
+    "like_post": LEVEL_EXTERNAL,
+    "send_email": LEVEL_EXTERNAL,
     "send_message": LEVEL_EXTERNAL,
     "send_invitation": LEVEL_EXTERNAL,
     "update_linkedin_profile": LEVEL_EXTERNAL,
@@ -155,7 +187,7 @@ class PermissionRegistry:
                 "status": status,
                 "reason": restricted_reason,
             }
-        if action_type == "publish_post":
+        if action_type in {"publish_post", "schedule_post", "edit_post", "comment_post", "like_post"}:
             authed = self.has_stored_token()
             return {
                 "action_type": action_type,
@@ -167,6 +199,20 @@ class PermissionRegistry:
                     "Requires explicit Level 3 approval and Share on LinkedIn (w_member_social) enabled on your app."
                     if authed
                     else "Complete LinkedIn OAuth first to obtain w_member_social."
+                ),
+            }
+        if action_type == "send_email":
+            connected = settings.EMAIL_ACCOUNT_PATH.exists()
+            return {
+                "action_type": action_type,
+                "approval_level": LEVEL_EXTERNAL,
+                "requires_approval": True,
+                "automatable_externally": connected,
+                "status": "awaiting_approval" if connected else "permission_required",
+                "reason": (
+                    "One approval covers the email and its follow-ups."
+                    if connected
+                    else "Connect a mailbox first: python runner.py connect-email"
                 ),
             }
         return {
@@ -220,16 +266,28 @@ class PermissionRegistry:
                 "notes": f"Configured at {settings.OLLAMA_BASE_URL} (model: {settings.OLLAMA_MODEL}) with stub fallback.",
             },
             {
+                "capability": "email_outreach_and_linkedin_activity",
+                "status": "authorized_requires_approval" if settings.EMAIL_ACCOUNT_PATH.exists() else "setup_required",
+                "required_scope": "python runner.py connect-email",
+                "notes": "Sends approved emails with follow-ups and reads LinkedIn's notification emails.",
+            },
+            {
+                "capability": "web_browser",
+                "status": "authorized",
+                "required_scope": "pip install playwright",
+                "notes": "Visible browser window. LinkedIn is blocked; the user presses final buttons.",
+            },
+            {
                 "capability": "linkedin_messaging_dm",
                 "status": "manual_action_required",
                 "required_scope": "partner_only",
-                "notes": "LinkedIn blocks personal inbox/DM APIs. Drafts & CRM run autonomously; sending is manual.",
+                "notes": "LinkedIn blocks personal inbox/DM APIs. queue_outreach prepares messages on the runner page; the user presses Send.",
             },
             {
                 "capability": "linkedin_invitations",
                 "status": "manual_action_required",
                 "required_scope": "partner_only",
-                "notes": "LinkedIn blocks personal invitation APIs. Connection notes <=300 chars drafted autonomously.",
+                "notes": "LinkedIn blocks personal invitation APIs. queue_outreach prepares notes (<=300 chars) on the runner page; the user sends them.",
             },
             {
                 "capability": "linkedin_job_search_api",

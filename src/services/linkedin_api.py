@@ -15,7 +15,6 @@ from typing import Any, Optional
 import httpx
 
 from auth.token_manager import TokenManager
-from config import settings
 from logger import logger
 
 

@@ -341,10 +341,72 @@ class Database:
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS linkedin_connections (
+                url TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                company TEXT,
+                position TEXT,
+                connected_on TEXT,
+                imported_at TEXT NOT NULL,
+                company_as_of TEXT
+            );
+
+            CREATE TABLE IF NOT EXISTS linkedin_messages (
+                message_key TEXT PRIMARY KEY,
+                conversation_id TEXT NOT NULL,
+                sender TEXT,
+                sender_url TEXT,
+                recipients TEXT,
+                sent_at TEXT,
+                content TEXT,
+                is_mine INTEGER NOT NULL DEFAULT 0,
+                imported_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS inbox_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                event_key TEXT NOT NULL UNIQUE,
+                source TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                person TEXT,
+                from_address TEXT,
+                subject TEXT,
+                body TEXT,
+                link TEXT,
+                message_id TEXT,
+                action_id TEXT,
+                received_at TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS email_sends (
+                action_id TEXT NOT NULL,
+                step INTEGER NOT NULL,
+                to_address TEXT NOT NULL,
+                message_id TEXT NOT NULL,
+                status TEXT NOT NULL,
+                at TEXT NOT NULL,
+                PRIMARY KEY (action_id, step)
+            );
             """
         )
+        self._add_column("approvals", "signature", "TEXT")
         self.connection.commit()
         logger.info("Database initialized at %s", self.db_path)
+
+    def _add_column(self, table: str, column: str, column_type: str) -> None:
+        """Add a column to a table created by an older version, if missing."""
+        cur = self.connection.cursor()
+        columns = {row["name"] for row in cur.execute(f"PRAGMA table_info({table})")}
+        if column in columns:
+            return
+        try:
+            cur.execute(f"ALTER TABLE {table} ADD COLUMN {column} {column_type}")
+        except sqlite3.OperationalError as exc:
+            # The server and the runner may start at the same moment.
+            if "duplicate column" not in str(exc):
+                raise
 
     # ------------------------------------------------------------------
     # Application helpers
@@ -589,6 +651,41 @@ class Database:
         )
         return [dict(row) for row in cur.fetchall()]
 
+    def update_scheduled_task(self, task_id: int, updates: dict[str, Any]) -> bool:
+        cols: dict[str, Any] = {}
+        for key in ("cron_expression", "next_run"):
+            if key in updates:
+                cols[key] = updates[key]
+        if "enabled" in updates:
+            cols["enabled"] = 1 if updates["enabled"] else 0
+        if "payload" in updates:
+            cols["payload"] = json.dumps(updates["payload"]) if updates["payload"] else None
+        if not cols:
+            return False
+        assign = ", ".join(f"{k} = ?" for k in cols)
+        cur = self.connection.cursor()
+        cur.execute(f"UPDATE scheduled_tasks SET {assign} WHERE id = ?", [*cols.values(), int(task_id)])
+        self.connection.commit()
+        return cur.rowcount > 0
+
+    def claim_scheduled_task(
+        self, task_id: int, expected_next_run: Optional[str], new_next_run: str
+    ) -> bool:
+        """Move a due task to its next run. True for only one caller per run."""
+        cur = self.connection.cursor()
+        cur.execute(
+            "UPDATE scheduled_tasks SET next_run = ? WHERE id = ? AND enabled = 1 AND next_run IS ?",
+            (new_next_run, int(task_id), expected_next_run),
+        )
+        self.connection.commit()
+        return cur.rowcount == 1
+
+    def delete_scheduled_task(self, task_id: int) -> bool:
+        cur = self.connection.cursor()
+        cur.execute("DELETE FROM scheduled_tasks WHERE id = ?", (int(task_id),))
+        self.connection.commit()
+        return cur.rowcount > 0
+
     # ------------------------------------------------------------------
     # Networking CRM helpers (relationship-first outreach)
     # ------------------------------------------------------------------
@@ -719,6 +816,34 @@ class Database:
         )
         return [dict(row) for row in cur.fetchall()]
 
+    def get_network_touchpoint(self, touchpoint_id: int) -> Optional[dict[str, Any]]:
+        cur = self.connection.cursor()
+        cur.execute("SELECT * FROM network_touchpoints WHERE id = ?", (int(touchpoint_id),))
+        row = cur.fetchone()
+        return dict(row) if row else None
+
+    def transition_touchpoint(self, touchpoint_id: int, from_statuses: set[str], to_status: str) -> bool:
+        marks = ", ".join("?" for _ in from_statuses)
+        cur = self.connection.cursor()
+        cur.execute(
+            f"UPDATE network_touchpoints SET status = ? WHERE id = ? AND status IN ({marks})",
+            [to_status, int(touchpoint_id), *from_statuses],
+        )
+        self.connection.commit()
+        return cur.rowcount == 1
+
+    def list_touchpoints_by_status(self, status: str) -> list[dict[str, Any]]:
+        cur = self.connection.cursor()
+        cur.execute(
+            """
+            SELECT t.*, c.name, c.role, c.company, c.city, c.linkedin_url, c.stage
+            FROM network_touchpoints t JOIN network_contacts c ON c.id = t.contact_id
+            WHERE t.status = ? ORDER BY t.id ASC
+            """,
+            (status,),
+        )
+        return [dict(row) for row in cur.fetchall()]
+
     def list_due_network_followups(self, as_of_date: str) -> list[dict[str, Any]]:
         cur = self.connection.cursor()
         cur.execute(
@@ -731,6 +856,165 @@ class Database:
             """,
             (as_of_date,),
         )
+        return [dict(row) for row in cur.fetchall()]
+
+    # ------------------------------------------------------------------
+    # Data imported from the user's own LinkedIn archive
+    # ------------------------------------------------------------------
+    def save_linkedin_connections(self, rows: list[dict[str, Any]]) -> int:
+        """Insert or refresh connections. A missing company never erases a known one."""
+        now = datetime.now(timezone.utc).isoformat()
+        cur = self.connection.cursor()
+        before = cur.execute("SELECT COUNT(*) FROM linkedin_connections").fetchone()[0]
+        cur.executemany(
+            """
+            INSERT INTO linkedin_connections
+                (url, name, company, position, connected_on, imported_at, company_as_of)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(url) DO UPDATE SET
+                name = excluded.name,
+                company = COALESCE(excluded.company, linkedin_connections.company),
+                position = COALESCE(excluded.position, linkedin_connections.position),
+                connected_on = excluded.connected_on,
+                imported_at = excluded.imported_at,
+                company_as_of = COALESCE(excluded.company_as_of, linkedin_connections.company_as_of)
+            """,
+            [
+                (
+                    r["url"], r["name"], r.get("company"), r.get("position"),
+                    r.get("connected_on"), now, now if r.get("company") else None,
+                )
+                for r in rows
+            ],
+        )
+        self.connection.commit()
+        after = cur.execute("SELECT COUNT(*) FROM linkedin_connections").fetchone()[0]
+        return after - before
+
+    def search_linkedin_connections(self, query: str = "", limit: int = 25) -> list[dict[str, Any]]:
+        like = f"%{query.strip()}%"
+        cur = self.connection.cursor()
+        cur.execute(
+            """
+            SELECT * FROM linkedin_connections
+            WHERE name LIKE ? OR IFNULL(company, '') LIKE ? OR IFNULL(position, '') LIKE ?
+            ORDER BY name LIMIT ?
+            """,
+            (like, like, like, int(limit)),
+        )
+        return [dict(row) for row in cur.fetchall()]
+
+    def save_linkedin_messages(self, rows: list[dict[str, Any]]) -> int:
+        now = datetime.now(timezone.utc).isoformat()
+        cur = self.connection.cursor()
+        before = cur.execute("SELECT COUNT(*) FROM linkedin_messages").fetchone()[0]
+        cur.executemany(
+            """
+            INSERT OR IGNORE INTO linkedin_messages
+                (message_key, conversation_id, sender, sender_url, recipients,
+                 sent_at, content, is_mine, imported_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            [
+                (
+                    r["message_key"], r["conversation_id"], r["sender"], r["sender_url"],
+                    r["recipients"], r["sent_at"], r["content"], 1 if r["is_mine"] else 0, now,
+                )
+                for r in rows
+            ],
+        )
+        self.connection.commit()
+        after = cur.execute("SELECT COUNT(*) FROM linkedin_messages").fetchone()[0]
+        return after - before
+
+    def list_linkedin_messages(self, conversation_id: Optional[str] = None) -> list[dict[str, Any]]:
+        query = "SELECT * FROM linkedin_messages"
+        params: list[Any] = []
+        if conversation_id:
+            query += " WHERE conversation_id = ?"
+            params.append(conversation_id)
+        query += " ORDER BY sent_at ASC, rowid ASC"
+        cur = self.connection.cursor()
+        cur.execute(query, params)
+        return [dict(row) for row in cur.fetchall()]
+
+    # ------------------------------------------------------------------
+    # Mailbox events and sent emails
+    # ------------------------------------------------------------------
+    def add_inbox_event(self, event: dict[str, Any]) -> bool:
+        """Store one event. False if it was already stored."""
+        columns = (
+            "event_key", "source", "kind", "person", "from_address", "subject",
+            "body", "link", "message_id", "action_id", "received_at",
+        )
+        cur = self.connection.cursor()
+        cur.execute(
+            f"INSERT OR IGNORE INTO inbox_events ({', '.join(columns)}, created_at) "
+            f"VALUES ({', '.join('?' for _ in columns)}, ?)",
+            [*(event.get(c) for c in columns), datetime.now(timezone.utc).isoformat()],
+        )
+        self.connection.commit()
+        return cur.rowcount == 1
+
+    def list_inbox_events(
+        self,
+        *,
+        source: Optional[str] = None,
+        kind: Optional[str] = None,
+        since: Optional[str] = None,
+        action_id: Optional[str] = None,
+        text: Optional[str] = None,
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        query, params = "SELECT * FROM inbox_events WHERE 1=1", []
+        for column, value in (("source", source), ("kind", kind), ("action_id", action_id)):
+            if value:
+                query += f" AND {column} = ?"
+                params.append(value)
+        if since:
+            query += " AND received_at >= ?"
+            params.append(since)
+        if text:
+            query += " AND (instr(lower(coalesce(person, '')), ?) OR instr(lower(coalesce(subject, '')), ?))"
+            params += [text.lower(), text.lower()]
+        cur = self.connection.cursor()
+        cur.execute(query + " ORDER BY received_at DESC LIMIT ?", [*params, limit])
+        return [dict(row) for row in cur.fetchall()]
+
+    def get_inbox_event(self, event_id: int) -> Optional[dict[str, Any]]:
+        cur = self.connection.cursor()
+        cur.execute("SELECT * FROM inbox_events WHERE id = ?", (event_id,))
+        row = cur.fetchone()
+        return dict(row) if row else None
+
+    def claim_email_send(self, action_id: str, step: int, to_address: str, message_id: str) -> bool:
+        """Reserve one email. Only one process can get True for the same step."""
+        cur = self.connection.cursor()
+        cur.execute(
+            "INSERT OR IGNORE INTO email_sends VALUES (?, ?, ?, ?, 'sending', ?)",
+            (action_id, step, to_address, message_id, datetime.now(timezone.utc).isoformat()),
+        )
+        self.connection.commit()
+        return cur.rowcount == 1
+
+    def finish_email_send(self, action_id: str, step: int, status: Optional[str]) -> None:
+        """Set the result. None releases the step, because nothing was sent."""
+        cur = self.connection.cursor()
+        if status is None:
+            cur.execute("DELETE FROM email_sends WHERE action_id = ? AND step = ?", (action_id, step))
+        else:
+            cur.execute(
+                "UPDATE email_sends SET status = ?, at = ? WHERE action_id = ? AND step = ?",
+                (status, datetime.now(timezone.utc).isoformat(), action_id, step),
+            )
+        self.connection.commit()
+
+    def list_email_sends(self, action_id: Optional[str] = None) -> list[dict[str, Any]]:
+        cur = self.connection.cursor()
+        if action_id:
+            cur.execute("SELECT * FROM email_sends WHERE action_id = ? ORDER BY step", (action_id,))
+        else:
+            cur.execute("SELECT * FROM email_sends ORDER BY at DESC")
         return [dict(row) for row in cur.fetchall()]
 
     # ------------------------------------------------------------------
@@ -961,15 +1245,16 @@ class Database:
             INSERT INTO approvals
                 (action_id, level, action_type, target, content_json, content_hash,
                  source_info, expected_result, risks, permission_status, status,
-                 decision_notes, created_at, updated_at, decided_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 decision_notes, created_at, updated_at, decided_at, signature)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(action_id) DO UPDATE SET
                 content_json = excluded.content_json,
                 content_hash = excluded.content_hash,
                 status = excluded.status,
                 decision_notes = excluded.decision_notes,
                 updated_at = excluded.updated_at,
-                decided_at = excluded.decided_at
+                decided_at = excluded.decided_at,
+                signature = excluded.signature
             """,
             (
                 record["action_id"],
@@ -987,9 +1272,39 @@ class Database:
                 record.get("created_at", now),
                 now,
                 record.get("decided_at"),
+                record.get("signature"),
             ),
         )
         self.connection.commit()
+
+    def transition_approval(
+        self,
+        action_id: str,
+        from_statuses: set[str],
+        to_status: str,
+        updates: Optional[dict[str, Any]] = None,
+        expected_hash: Optional[str] = None,
+    ) -> bool:
+        """Change status only if the current status is one of ``from_statuses``.
+
+        This is a single UPDATE, so when the server and the runner race for the
+        same action exactly one of them gets True.
+        """
+        cols: dict[str, Any] = {"status": to_status, "updated_at": datetime.now(timezone.utc).isoformat()}
+        for key in ("decision_notes", "decided_at", "signature", "content_json", "content_hash"):
+            if updates and key in updates:
+                cols[key] = updates[key]
+        assign = ", ".join(f"{k} = ?" for k in cols)
+        marks = ", ".join("?" for _ in from_statuses)
+        query = f"UPDATE approvals SET {assign} WHERE action_id = ? AND status IN ({marks})"
+        params = [*cols.values(), action_id, *from_statuses]
+        if expected_hash is not None:
+            query += " AND content_hash = ?"
+            params.append(expected_hash)
+        cur = self.connection.cursor()
+        cur.execute(query, params)
+        self.connection.commit()
+        return cur.rowcount == 1
 
     def get_approval(self, action_id: str) -> Optional[dict[str, Any]]:
         cur = self.connection.cursor()
