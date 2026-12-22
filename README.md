@@ -196,6 +196,12 @@ Claude can then use `list_inbox`, `get_conversation` and `search_professionals`.
 
 ---
 
+## What it can and cannot do
+
+See [CAPABILITIES.md](CAPABILITIES.md) for the full list: every tool grouped by what runs automatically, what needs your PIN, what needs you to press the final button, and what is impossible (with reasons).
+
+---
+
 ## What LinkedIn does not allow
 
 - **Messages, invitations and profile writes**: no public API for standard apps. The server drafts them and puts them on your local page; you send them.
