@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 import pytest
 
+from tests.conftest import TEST_PIN
 from automation.approvals import ApprovalManager, compute_content_hash
 from tools.approvals import register as register_approvals
 
@@ -138,8 +139,8 @@ def test_list_source_records_empty(db):
 # ---------------------------------------------------------------------------
 
 
-def test_approve_reject_edit_invalidation(db):
-    mgr = ApprovalManager(db=db)
+def test_approve_reject_edit_invalidation(db, authority):
+    mgr = ApprovalManager(db=db, authority=authority)
     req = mgr.require_approval(
         action_id="act-publish-1",
         action_type="publish_post",
@@ -158,7 +159,7 @@ def test_approve_reject_edit_invalidation(db):
     assert "status 'awaiting_approval'" in reason
 
     # Approving binds the current (edited) content.
-    rec = mgr.approve("act-publish-1")
+    rec = mgr.approve("act-publish-1", TEST_PIN)
     assert rec["status"] == "approved"
     # Verifying the approved content keeps it approved.
     ok, reason = mgr.verify_approval("act-publish-1", "publish_post", "linkedin_feed", {"content": "Hello LinkedIn v2", "visibility": "PUBLIC"})
@@ -170,7 +171,7 @@ def test_approve_reject_edit_invalidation(db):
     assert "changed after approval" in reason
 
     # Re-approve so the persisted state is approved for the tool-layer check.
-    mgr.approve("act-publish-1")
+    mgr.approve("act-publish-1", TEST_PIN)
     assert mgr.get_pending("act-publish-1")["status"] == "approved"
 
     # Reject flow.
@@ -185,7 +186,7 @@ def test_approve_reject_edit_invalidation(db):
     assert rejected["status"] == "rejected"
 
     # Re-approve so the persisted state is approved for the tool-layer check.
-    mgr.approve("act-publish-1")
+    mgr.approve("act-publish-1", TEST_PIN)
     assert mgr.get_pending("act-publish-1")["status"] == "approved"
 
     # Tool-layer get_approval on a fresh manager sharing the same database.

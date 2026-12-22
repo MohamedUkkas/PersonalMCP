@@ -26,6 +26,7 @@ from automation.scheduler import TaskScheduler
 from config import settings
 from database import Database
 from logger import logger
+from services.background_service import BackgroundService
 from services.discovery_service import DiscoveryService
 from services.monitoring_service import MonitoringService
 from tools import register_all
@@ -42,42 +43,15 @@ discovery_service = DiscoveryService(db=db)
 monitoring_service = MonitoringService(db=db, token_manager=token_manager)
 
 # Autonomous task scheduler (APScheduler + SQLite persistence).
+# Scheduled posts and routines also run here while Claude is open. runner.py does
+# the same without Claude; each item is claimed in the database and runs once.
 scheduler = TaskScheduler(db=db)
+scheduler.ensure_defaults()
+background = BackgroundService(
+    db, scheduler=scheduler, discovery=discovery_service, monitoring=monitoring_service
+)
+scheduler.add_job(background.tick, "interval", minutes=1, id="scheduler_tick")
 scheduler.start()
-
-# Register default safe routines (daily discovery, weekly report, health check).
-scheduler.schedule_routine(
-    task_name="daily_job_discovery",
-    cron_expression="0 9 * * *",
-    payload={"keywords": ["ai", "machine learning", "data science", "python", "intern"], "locations": ["remote", "india", "bangalore", "chennai", "germany", "uae"], "limit": 15},
-)
-scheduler.schedule_routine(
-    task_name="weekly_career_report",
-    cron_expression="0 9 * * 1",
-    payload={"period": "weekly"},
-)
-scheduler.schedule_routine(
-    task_name="health_check",
-    cron_expression="0 */6 * * *",
-    payload={},
-)
-
-# Run due routines every minute.
-from datetime import datetime, timezone
-
-def _tick() -> None:
-    now = datetime.now(timezone.utc).isoformat()
-    try:
-        result = scheduler.run_due_routines(
-            discovery_service=discovery_service,
-            monitoring_service=monitoring_service,
-        )
-        if result["executed_count"] > 0:
-            logger.info("Scheduler tick: %d routine(s) executed", result["executed_count"])
-    except Exception as exc:  # pragma: no cover - defensive
-        logger.error("Scheduler tick failed: %s", exc)
-
-scheduler.add_job(_tick, "interval", minutes=1, id="scheduler_tick")
 
 # Create the FastMCP server instance.
 mcp = FastMCP(

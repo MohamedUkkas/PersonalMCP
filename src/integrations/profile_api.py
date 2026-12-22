@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
-from integrations.linkedin_client import LinkedInClient, LinkedInAPIError
+from integrations.linkedin_client import LinkedInClient
 from utils.validators import validate_linkedin_urn
 
 

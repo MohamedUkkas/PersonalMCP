@@ -13,63 +13,69 @@ Tools:
   - match_resume_with_job
   - calculate_job_match_score
 
-All job discovery relies on authorized APIs or user-provided listings.
+Listings come from public job boards. No listing is ever invented.
 No scraping of restricted LinkedIn content is performed.
 """
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
-from models.jobs import JobAnalysis, JobListing, JobMatchResult, validate_job_urn
+from models.jobs import JobAnalysis, JobListing, JobMatchResult
 from services.ai_service import AIService, SYSTEM_PROMPTS
+from services.discovery_service import DiscoveryService
 
 AI = AIService()
 
 
-def _mock_job_listings() -> list[dict[str, Any]]:
-    """Return demo job listings used when no LinkedIn API access exists."""
-    return [
-        {
-            "title": "AI Engineering Intern",
-            "company": "Example AI Labs",
-            "location": "Remote",
-            "experience_level": "Entry",
-            "is_remote": True,
-            "job_url": "https://example.com/jobs/ai-intern",
-            "job_urn": "urn:li:jobPosting:100000001",
-            "description": "Work on machine learning models and data pipelines.",
-            "salary_min": 30,
-            "salary_max": 45,
-            "salary_currency": "USD/hour",
-        },
-        {
-            "title": "Machine Learning Intern",
-            "company": "DataCo",
-            "location": "San Francisco, CA",
-            "experience_level": "Entry",
-            "is_remote": False,
-            "job_url": "https://example.com/jobs/ml-intern",
-            "job_urn": "urn:li:jobPosting:100000002",
-            "description": "Build and deploy ML models for recommendation systems.",
-            "salary_min": 35,
-            "salary_max": 50,
-            "salary_currency": "USD/hour",
-        },
-        {
-            "title": "Data Science Intern",
-            "company": "Analytics Inc",
-            "location": "Remote",
-            "experience_level": "Entry",
-            "is_remote": True,
-            "job_url": "https://example.com/jobs/ds-intern",
-            "job_urn": "urn:li:jobPosting:100000003",
-            "description": "Analyze business data and build dashboards.",
-            "salary_min": 25,
-            "salary_max": 40,
-            "salary_currency": "USD/hour",
-        },
+def _live_jobs(
+    keywords: list[str], locations: list[str] | None = None
+) -> tuple[list[dict[str, Any]], str | None]:
+    """Fetch real listings from public job boards. Returns (jobs, error)."""
+    found = DiscoveryService().discover_jobs(
+        keywords=keywords, locations=locations or ["remote", "india"], min_score=26, limit=100
+    )
+    jobs = [
+        JobListing(
+            title=j["title"],
+            company=j["company"],
+            location=j.get("location"),
+            description=(j.get("description") or "")[:600],
+            is_remote=j.get("is_remote"),
+            job_url=j.get("source_url"),
+            source=j["source"],
+            salary_currency=None,
+        ).model_dump()
+        for j in found["jobs"]
     ]
+    error = None
+    if found["source_errors"] and not found["total_fetched"]:
+        error = "The job boards could not be reached: " + ", ".join(
+            e["source"] for e in found["source_errors"]
+        )
+    return jobs, error
+
+
+def _result(jobs: list[dict[str, Any]], error: str | None, limit: int) -> dict[str, Any]:
+    jobs = jobs[:limit]
+    return {"success": error is None, "error": error, "jobs": jobs, "count": len(jobs)}
+
+
+NO_AI_MODEL = "No AI model is reachable, so no score was made. Compare the two texts directly."
+
+
+def _read_score(text: str) -> int | None:
+    """Read a 0-100 score from the AI answer. None when there is no real answer."""
+    if text.startswith("[AI stub response]"):
+        return None
+    found = (
+        re.search(r"\b(\d{1,3})\s*(?:/\s*100|%)", text)
+        or re.search(r"score\D{0,20}(\d{1,3})\b", text, re.IGNORECASE)
+        or re.fullmatch(r"\s*(\d{1,3})\W*", text)
+    )
+    score = int(found.group(1)) if found else None
+    return score if score is not None and score <= 100 else None
 
 
 def register(mcp) -> None:
@@ -77,8 +83,8 @@ def register(mcp) -> None:
 
     @mcp.tool(
         name="search_jobs",
-        description="Search for jobs using authorized LinkedIn APIs or "
-        "user-provided listings. Returns a list of matching jobs.",
+        description="Search live job listings on public job boards (Remotive, Arbeitnow). "
+        "LinkedIn does not offer its job search to apps like this one.",
     )
     def search_jobs(
         keywords: str | None = None,
@@ -87,35 +93,15 @@ def register(mcp) -> None:
         remote_only: bool = False,
         limit: int = 10,
     ) -> dict[str, Any]:
-        # Attempt real LinkedIn API first if credentials exist; otherwise demo.
-        try:
-            from services.linkedin_api import LinkedInAPIClient
-
-            client = LinkedInAPIClient()
-            data = client.search_jobs(
-                {
-                    "keywords": keywords,
-                    "location": location,
-                    "experience_level": experience_level,
-                    "remote_only": remote_only,
-                    "limit": limit,
-                }
-            )
-            jobs = data.get("jobs", [])
-        except Exception:
-            jobs = _mock_job_listings()
-
-        filtered = []
-        for job in jobs[:limit]:
-            listing = JobListing(**job)
-            filtered.append(listing.model_dump())
-
-        return {
-            "success": True,
-            "error": None,
-            "jobs": filtered,
-            "count": len(filtered),
-        }
+        jobs, error = _live_jobs([keywords or "software"], [location] if location else None)
+        if location:
+            jobs = [j for j in jobs if location.lower() in (j["location"] or "").lower()]
+        if remote_only:
+            jobs = [j for j in jobs if j["is_remote"]]
+        result = _result(jobs, error, limit)
+        if experience_level:
+            result["note"] = "The job boards do not state an experience level, so it was not filtered."
+        return result
 
     @mcp.tool(
         name="filter_jobs_by_location",
@@ -127,16 +113,9 @@ def register(mcp) -> None:
     ) -> dict[str, Any]:
         location_lower = location.lower()
         matched = [
-            job
-            for job in jobs
-            if location_lower in str(job.get("location", "")).lower()
+            job for job in jobs if location_lower in str(job.get("location", "")).lower()
         ]
-        return {
-            "success": True,
-            "error": None,
-            "jobs": matched,
-            "count": len(matched),
-        }
+        return {"success": True, "error": None, "jobs": matched, "count": len(matched)}
 
     @mcp.tool(
         name="filter_jobs_by_experience",
@@ -148,16 +127,9 @@ def register(mcp) -> None:
     ) -> dict[str, Any]:
         level_lower = experience_level.lower()
         matched = [
-            job
-            for job in jobs
-            if str(job.get("experience_level", "")).lower() == level_lower
+            job for job in jobs if str(job.get("experience_level", "")).lower() == level_lower
         ]
-        return {
-            "success": True,
-            "error": None,
-            "jobs": matched,
-            "count": len(matched),
-        }
+        return {"success": True, "error": None, "jobs": matched, "count": len(matched)}
 
     @mcp.tool(
         name="filter_jobs_by_salary",
@@ -167,82 +139,45 @@ def register(mcp) -> None:
         jobs: list[dict[str, Any]],
         min_salary: int,
     ) -> dict[str, Any]:
-        matched = [
-            job
-            for job in jobs
-            if (job.get("salary_min") or 0) >= min_salary
+        matched = [job for job in jobs if (job.get("salary_min") or 0) >= min_salary]
+        return {"success": True, "error": None, "jobs": matched, "count": len(matched)}
+
+    def find_internships(keywords: list[str], limit: int) -> dict[str, Any]:
+        jobs, error = _live_jobs(keywords)
+        interns = [
+            j for j in jobs if re.search(r"\b(intern|internship|trainee)\b", (j["title"] or "").lower())
         ]
-        return {
-            "success": True,
-            "error": None,
-            "jobs": matched,
-            "count": len(matched),
-        }
+        return _result(interns, error, limit)
 
     @mcp.tool(
         name="find_ai_internships",
-        description="Find AI internship opportunities (demo listings unless "
-        "LinkedIn API access is configured).",
+        description="Find live AI internships on public job boards.",
     )
     def find_ai_internships(limit: int = 10) -> dict[str, Any]:
-        jobs = [
-            job
-            for job in _mock_job_listings()
-            if "ai" in job["title"].lower() or "machine learning" in job["title"].lower()
-        ]
-        return {
-            "success": True,
-            "error": None,
-            "jobs": jobs[:limit],
-            "count": len(jobs[:limit]),
-        }
+        return find_internships(["ai", "machine learning"], limit)
 
     @mcp.tool(
         name="find_machine_learning_internships",
-        description="Find machine learning internship opportunities.",
+        description="Find live machine learning internships on public job boards.",
     )
     def find_machine_learning_internships(limit: int = 10) -> dict[str, Any]:
-        jobs = [
-            job
-            for job in _mock_job_listings()
-            if "machine learning" in job["title"].lower()
-        ]
-        return {
-            "success": True,
-            "error": None,
-            "jobs": jobs[:limit],
-            "count": len(jobs[:limit]),
-        }
+        return find_internships(["machine learning"], limit)
 
     @mcp.tool(
         name="find_data_science_jobs",
-        description="Find data science job opportunities.",
+        description="Find live data science jobs on public job boards.",
     )
     def find_data_science_jobs(limit: int = 10) -> dict[str, Any]:
-        jobs = [
-            job
-            for job in _mock_job_listings()
-            if "data" in job["title"].lower()
-        ]
-        return {
-            "success": True,
-            "error": None,
-            "jobs": jobs[:limit],
-            "count": len(jobs[:limit]),
-        }
+        jobs, error = _live_jobs(["data science", "data scientist"])
+        return _result([j for j in jobs if "data" in (j["title"] or "").lower()], error, limit)
 
     @mcp.tool(
         name="find_remote_jobs",
-        description="Find remote job opportunities.",
+        description="Find live remote tech jobs on public job boards.",
     )
     def find_remote_jobs(limit: int = 10) -> dict[str, Any]:
-        jobs = [job for job in _mock_job_listings() if job.get("is_remote")]
-        return {
-            "success": True,
-            "error": None,
-            "jobs": jobs[:limit],
-            "count": len(jobs[:limit]),
-        }
+        jobs, error = _live_jobs(["software", "python"])
+        return _result([j for j in jobs if j["is_remote"]], error, limit)
 
     @mcp.tool(
         name="analyze_job_description",
@@ -277,10 +212,10 @@ def register(mcp) -> None:
             system_prompt=SYSTEM_PROMPTS["match_score"],
         )
         return JobMatchResult(
-            match_score=0,
+            match_score=_read_score(result),
             matched_skills=[],
             missing_skills=[],
-            summary=result,
+            summary=NO_AI_MODEL if result.startswith("[AI stub response]") else result,
         ).model_dump()
 
     @mcp.tool(
@@ -295,14 +230,12 @@ def register(mcp) -> None:
             f"RESUME:\n{resume_text}\n\nJOB DESCRIPTION:\n{job_description}",
             system_prompt=SYSTEM_PROMPTS["match_score"],
         )
-        # Extract the first integer found in the response.
-        import re
-
-        numbers = re.findall(r"\d+", result)
-        score = int(numbers[0]) if numbers else 0
-        score = max(0, min(100, score))
+        score = _read_score(result)
+        error = None
+        if score is None:
+            error = NO_AI_MODEL if result.startswith("[AI stub response]") else "The AI model did not return a score."
         return {
-            "success": True,
-            "error": None,
+            "success": score is not None,
+            "error": error,
             "match_score": score,
         }

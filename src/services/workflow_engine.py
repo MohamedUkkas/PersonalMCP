@@ -8,10 +8,9 @@ scraping.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Optional
 
 from database import Database
-from logger import logger
 
 
 class WorkflowEngine:

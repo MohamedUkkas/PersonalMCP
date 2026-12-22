@@ -13,10 +13,9 @@ Tools:
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
 from typing import Any
 
-from automation.scheduler import TaskScheduler, ALLOWED_SCHEDULED_TASKS
+from automation.scheduler import ALLOWED_SCHEDULED_TASKS, TaskScheduler
 
 SCHEDULER = TaskScheduler()
 
@@ -29,7 +28,9 @@ def register(mcp, db=None, discovery_service=None, monitoring_service=None) -> N
         name="schedule_routine",
         description="Persist an autonomous safe routine (daily job discovery, "
         "weekly career report, monthly profile audit, follow-up reminder check, "
-        "health check). Refuses to schedule restricted LinkedIn actions.",
+        "health check), or change the existing one with that name. cron_expression has "
+        "5 fields in the user's time zone. Without next_run the first run is right "
+        "away. Refuses restricted LinkedIn actions. For posts use schedule_post.",
     )
     def schedule_routine(
         task_name: str,
@@ -61,8 +62,8 @@ def register(mcp, db=None, discovery_service=None, monitoring_service=None) -> N
     @mcp.tool(
         name="run_due_routines",
         description="Execute all enabled routines whose next_run is due (<= now UTC). "
-        "Supports daily_job_discovery, weekly_career_report, health_check, and "
-        "followup_reminder_check when services are wired.",
+        "Supports daily_job_discovery, weekly_career_report, health_check, "
+        "followup_reminder_check, and monthly_profile_audit.",
     )
     def run_due_routines() -> dict[str, Any]:
         return sched.run_due_routines(
@@ -75,29 +76,13 @@ def register(mcp, db=None, discovery_service=None, monitoring_service=None) -> N
         description="Enable a scheduled routine by id.",
     )
     def enable_routine(task_id: int) -> dict[str, Any]:
-        routines = sched.list_routines()
-        for r in routines:
-            if int(r["id"]) == int(task_id):
-                r["enabled"] = True
-                sched.db.save_scheduled_task(
-                    {
-                        "task_name": r["task_name"],
-                        "cron_expression": r.get("cron_expression"),
-                        "next_run": r.get("next_run"),
-                        "payload": r.get("payload"),
-                        "enabled": True,
-                    }
-                )
-                return {
-                    "success": True,
-                    "status": "completed",
-                    "task_id": task_id,
-                    "message": "Routine enabled.",
-                }
+        if not sched.set_enabled(task_id, True):
+            return {"success": False, "status": "failed", "message": f"Routine {task_id} not found."}
         return {
-            "success": False,
-            "status": "failed",
-            "message": f"Routine {task_id} not found.",
+            "success": True,
+            "status": "completed",
+            "task_id": task_id,
+            "message": "Routine enabled.",
         }
 
     @mcp.tool(
@@ -105,29 +90,13 @@ def register(mcp, db=None, discovery_service=None, monitoring_service=None) -> N
         description="Disable a scheduled routine by id.",
     )
     def disable_routine(task_id: int) -> dict[str, Any]:
-        routines = sched.list_routines()
-        for r in routines:
-            if int(r["id"]) == int(task_id):
-                r["enabled"] = False
-                sched.db.save_scheduled_task(
-                    {
-                        "task_name": r["task_name"],
-                        "cron_expression": r.get("cron_expression"),
-                        "next_run": r.get("next_run"),
-                        "payload": r.get("payload"),
-                        "enabled": False,
-                    }
-                )
-                return {
-                    "success": True,
-                    "status": "completed",
-                    "task_id": task_id,
-                    "message": "Routine disabled.",
-                }
+        if not sched.set_enabled(task_id, False):
+            return {"success": False, "status": "failed", "message": f"Routine {task_id} not found."}
         return {
-            "success": False,
-            "status": "failed",
-            "message": f"Routine {task_id} not found.",
+            "success": True,
+            "status": "completed",
+            "task_id": task_id,
+            "message": "Routine disabled.",
         }
 
     @mcp.tool(

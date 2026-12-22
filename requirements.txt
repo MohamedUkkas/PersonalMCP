@@ -14,15 +14,16 @@ python-dotenv>=1.0.0
 ollama>=0.4.0
 openai>=1.0.0
 
+# Browser tools (uses the Chrome or Edge you already have)
+playwright>=1.45.0
 # Scheduling
-apscheduler>=3.10.0
-
+apscheduler>=3.10.0,<4
+tzdata; platform_system == "Windows"
 # Cryptography for token storage
 cryptography>=41.0.0
-
 # Testing
 pytest>=8.0.0
 pytest-asyncio>=0.23.0
-
+aiosmtpd>=1.4.0
 # Dev utilities
 rich>=13.0.0

@@ -77,3 +77,5 @@ celerybeat.pid
 
 # Local data and tokens
 data/
+.venv/
+venv/

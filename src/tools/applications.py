@@ -21,8 +21,6 @@ from models.applications import (
     ApplicationChecklist,
     ApplicationCreate,
     ApplicationFollowup,
-    ApplicationRecord,
-    ApplicationStatusUpdate,
     ApplicationUpdateResult,
     CoverLetter,
     JobSpecificResume,
