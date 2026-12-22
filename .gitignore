@@ -79,3 +79,6 @@ celerybeat.pid
 data/
 .venv/
 venv/
+
+# local build artifacts
+*.zip
